@@ -4,6 +4,8 @@ import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useForm, ValidationError } from "@formspree/react";
 import { FERMENT_PRESETS, FermentPreset } from "@/data/presets";
+import { FermentRecipe } from "@/data/recipes";
+import { JAR_TARE_WEIGHTS } from "@/data/jarWeights";
 
 interface SavedBatch {
   id: string;
@@ -18,32 +20,41 @@ interface SavedBatch {
 
 interface BrineCalculatorProps {
   initialPreset?: FermentPreset;
+  initialRecipe?: FermentRecipe;
 }
 
-export default function BrineCalculator({ initialPreset }: BrineCalculatorProps) {
+export default function BrineCalculator({
+  initialPreset,
+  initialRecipe,
+}: BrineCalculatorProps) {
   const [activeTab, setActiveTab] = useState<"calc" | "batches" | "guide">("calc");
   const [unit, setUnit] = useState<"metric" | "imperial">("metric");
   const [method, setMethod] = useState<"total" | "brine">(
-    initialPreset?.defaultMethod ?? "total"
+    initialRecipe?.method ?? initialPreset?.defaultMethod ?? "total"
   );
   const [presetSlug, setPresetSlug] = useState<string>(
-    initialPreset?.slug ?? "custom"
+    initialRecipe?.presetSlug ?? initialPreset?.slug ?? "custom"
   );
   const [vegWeight, setVegWeight] = useState<number>(
-    initialPreset?.defaultVegGrams ?? 500
+    initialRecipe?.vegGrams ?? initialPreset?.defaultVegGrams ?? 500
   );
   const [waterVolume, setWaterVolume] = useState<number>(
-    initialPreset?.defaultWaterMl ?? 500
+    initialRecipe?.waterMl ?? initialPreset?.defaultWaterMl ?? 500
   );
   const [saltPct, setSaltPct] = useState<number>(
-    initialPreset?.defaultSaltPct ?? 2.5
+    initialRecipe?.saltPct ?? initialPreset?.defaultSaltPct ?? 2.5
   );
   const [roomTempC, setRoomTempC] = useState<number>(20);
+
+  // "Forgot to tare empty jar?" helper
+  const [showTareHelper, setShowTareHelper] = useState<boolean>(false);
+  const [selectedJarId, setSelectedJarId] = useState<string>("ball-quart-wide");
+  const [grossJarWeightG, setGrossJarWeightG] = useState<number>(1400);
 
   // Saved batches (localStorage)
   const [batches, setBatches] = useState<SavedBatch[]>([]);
   const [batchNameInput, setBatchNameInput] = useState<string>(
-    initialPreset?.name ?? "Custom Ferment"
+    initialRecipe?.shortName ?? initialPreset?.name ?? "Custom Ferment"
   );
 
   // Waitlist Modal (Formspree React)
@@ -108,8 +119,8 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
 
     // Temperature adjustment (baseline 20°C)
     const activePreset = FERMENT_PRESETS.find((p) => p.slug === presetSlug);
-    const baseMin = activePreset?.idealDaysMin ?? 5;
-    const baseMax = activePreset?.idealDaysMax ?? 14;
+    const baseMin = initialRecipe?.idealDaysMin ?? activePreset?.idealDaysMin ?? 5;
+    const baseMax = initialRecipe?.idealDaysMax ?? activePreset?.idealDaysMax ?? 14;
     const tempFactor = Math.pow(0.92, roomTempC - 20);
     const estMin = Math.max(2, Math.round(baseMin * tempFactor));
     const estMax = Math.max(estMin + 2, Math.round(baseMax * tempFactor));
@@ -123,7 +134,7 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
       estMin,
       estMax,
     };
-  }, [unit, method, vegWeight, waterVolume, saltPct, roomTempC, presetSlug]);
+  }, [unit, method, vegWeight, waterVolume, saltPct, roomTempC, presetSlug, initialRecipe]);
 
   const handleSaveBatch = () => {
     const newBatch: SavedBatch = {
@@ -218,18 +229,40 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
       {/* TAB 1: CALCULATOR */}
       {activeTab === "calc" && (
         <div className="p-5 space-y-5">
-          {/* Quick Presets */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+          {/* Ferment Preset Selector (15 Presets) */}
+          <div className="space-y-2">
+            <label
+              htmlFor="preset-select"
+              className="block text-xs font-semibold uppercase tracking-wider text-stone-500"
+            >
               Ferment Preset
             </label>
-            <div className="flex flex-wrap gap-1.5">
+            <select
+              id="preset-select"
+              value={presetSlug}
+              onChange={(e) => {
+                if (e.target.value === "custom") {
+                  setPresetSlug("custom");
+                } else {
+                  applyPreset(e.target.value);
+                }
+              }}
+              className="w-full px-3.5 py-2.5 text-sm font-semibold text-stone-900 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:border-[#223327]"
+            >
+              <option value="custom">Custom Ferment</option>
               {FERMENT_PRESETS.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name} ({p.defaultSaltPct}% salt)
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {FERMENT_PRESETS.slice(0, 6).map((p) => (
                 <button
                   key={p.slug}
                   type="button"
                   onClick={() => applyPreset(p.slug)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition shrink-0 ${
                     presetSlug === p.slug
                       ? "bg-[#223327] text-white border-[#223327]"
                       : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
@@ -270,6 +303,11 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
                 Water Brine Only
               </button>
             </div>
+            <p className="text-[11px] text-stone-500 mt-1.5 leading-snug">
+              {method === "total"
+                ? "Equilibrium method: counts produce + water so final salinity stays exact."
+                : `Heads up: veggies dilute a water-only brine. A ${saltPct.toFixed(1)}% water brine usually settles around ~${(saltPct * 0.55).toFixed(1)}% final equilibrium salinity.`}
+            </p>
           </div>
 
           {/* Weight / Volume Inputs */}
@@ -307,6 +345,69 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
               />
             </div>
           </div>
+
+          {/* Forgot to Tare Helper */}
+          {method === "total" && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowTareHelper((prev) => !prev)}
+                className="text-xs font-semibold text-amber-800 hover:text-amber-950 underline"
+              >
+                {showTareHelper
+                  ? "Hide jar tare estimator"
+                  : "Forgot to weigh your empty jar? Subtract jar tare →"}
+              </button>
+
+              {showTareHelper && (
+                <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                  <select
+                    value={selectedJarId}
+                    onChange={(e) => setSelectedJarId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold text-stone-900 bg-white border border-amber-200 rounded-xl focus:outline-none"
+                  >
+                    {JAR_TARE_WEIGHTS.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.brand} {j.name} ({j.tareGrams}g)
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      step={10}
+                      value={grossJarWeightG}
+                      onChange={(e) =>
+                        setGrossJarWeightG(Math.max(0, Number(e.target.value)))
+                      }
+                      placeholder="Full jar weight (g)"
+                      className="flex-1 min-w-0 px-3 py-2 text-xs font-bold bg-white border border-amber-200 rounded-xl focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const jar =
+                          JAR_TARE_WEIGHTS.find((j) => j.id === selectedJarId) ??
+                          JAR_TARE_WEIGHTS[3];
+                        const netG = Math.max(0, grossJarWeightG - jar.tareGrams);
+                        setUnit("metric");
+                        setVegWeight(netG);
+                        setWaterVolume(0);
+                        setShowTareHelper(false);
+                      }}
+                      className="px-3.5 py-2 bg-[#223327] text-white text-xs font-semibold rounded-xl shrink-0"
+                    >
+                      Apply Net g
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-amber-900 leading-snug">
+                    Enter your full jar scale reading (in grams). Clicking Apply puts the combined produce + water net weight into Produce and sets Water to 0.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Salt Percentage Slider */}
           <div>
@@ -523,7 +624,7 @@ export default function BrineCalculator({ initialPreset }: BrineCalculatorProps)
                   <li>Cloud sync across web, iOS, and Android</li>
                   <li>Printable PDF jar labels &amp; recipe logbook</li>
                 </ul>
-                <input type="hidden" name="source" value={presetSlug} />
+                <input type="hidden" name="source" value={initialRecipe ? `recipe:${initialRecipe.slug}` : presetSlug} />
                 <input type="hidden" name="saltPct" value={`${saltPct}%`} />
                 <div>
                   <input

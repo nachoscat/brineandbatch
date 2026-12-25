@@ -8,6 +8,6 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
     },
-    sitemap: "https://brineandbatch.com/sitemap.xml",
+    sitemap: "https://www.brineandbatch.com/sitemap.xml",
   };
 }

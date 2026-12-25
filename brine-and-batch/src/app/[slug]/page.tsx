@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import BrineCalculator from "@/components/BrineCalculator";
 import { FERMENT_PRESETS, getPresetBySlug } from "@/data/presets";
+import { FERMENT_RECIPES, getRecipesForPreset } from "@/data/recipes";
 
 export function generateStaticParams() {
   return FERMENT_PRESETS.map((preset) => ({
@@ -35,6 +36,10 @@ export default async function PresetPage({
   if (!preset) {
     notFound();
   }
+
+  const matchingRecipes = getRecipesForPreset(preset.slug);
+  const recommendedRecipes =
+    matchingRecipes.length > 0 ? matchingRecipes : FERMENT_RECIPES.slice(0, 2);
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
@@ -78,6 +83,37 @@ export default async function PresetPage({
           ))}
         </div>
       </article>
+
+      {/* Recommended Recipes Section */}
+      <section className="max-w-md mx-auto space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+            {matchingRecipes.length > 0
+              ? `Recommended ${preset.shortName} Recipes`
+              : "Popular Fermentation Recipes"}
+          </h2>
+          <Link href="/recipes" className="text-xs font-semibold text-[#223327] underline">
+            All Recipes →
+          </Link>
+        </div>
+        <div className="space-y-2.5">
+          {recommendedRecipes.map((recipe) => (
+            <Link
+              key={recipe.slug}
+              href={`/recipes/${recipe.slug}`}
+              className="block p-4 bg-white rounded-2xl border border-stone-200 hover:border-[#223327] transition"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-bold text-stone-900">{recipe.name}</p>
+                <span className="text-xs font-semibold text-[#223327] shrink-0">
+                  {recipe.saltPct}% salt
+                </span>
+              </div>
+              <p className="text-xs text-stone-600 mt-1">{recipe.summary}</p>
+            </Link>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
